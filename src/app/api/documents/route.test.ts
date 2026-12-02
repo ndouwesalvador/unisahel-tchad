@@ -93,7 +93,7 @@ describe('GET /api/documents', () => {
 
     expect(response.status).toBe(200)
     expect(dbMock.officialDocument.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { tenantId: 'tenant-A', type: 'PV_DELIBERATION', validatedAt: { not: null } },
+      where: { tenantId: 'tenant-A', type: 'PV_DELIBERATION', validatedAt: { not: null }, status: { not: 'REVOKED' } },
     }))
   })
 })

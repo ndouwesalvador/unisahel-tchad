@@ -13,6 +13,7 @@ const { authMock, scopeMock, juryScopeMock, readinessMock, dbMock } = vi.hoisted
     grade: { findMany: vi.fn() },
     student: { findMany: vi.fn() },
     tenantSettings: { findUnique: vi.fn() },
+    officialDocument: { updateMany: vi.fn() },
   },
 }))
 vi.mock('@/lib/auth/config', () => ({ auth: authMock }))
@@ -38,6 +39,7 @@ beforeEach(() => {
   dbMock.auditLog.findMany.mockResolvedValue([])
   dbMock.deliberation.findFirst.mockResolvedValue(null)
   dbMock.tenantSettings.findUnique.mockResolvedValue(null)
+  dbMock.officialDocument.updateMany.mockResolvedValue({ count: 1 })
   dbMock.grade.findMany.mockResolvedValue([{
     studentId: 'student-A', finalGrade: 14, teachingUnitId: 'unit-A', courseElement: { coefficient: 1 },
     teachingUnit: { credits: 6 }, student: { id: 'student-A', firstName: 'Awa', lastName: 'Test', matricule: 'A-001' },
@@ -63,6 +65,19 @@ describe('department deliberation boundary', () => {
     expect(readinessMock).toHaveBeenCalledWith('tenant-A', 'year-A', 'NORMALE', 'department-A', undefined, undefined)
     expect(dbMock.deliberation.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ departmentId: 'department-A', decisions: { create: [expect.objectContaining({ studentId: 'student-A' })] } }),
+    }))
+  })
+
+  it('never proposes compensation automatically below the passing grade', async () => {
+    dbMock.tenantSettings.findUnique.mockResolvedValue({ passingGrade: 10, eliminationGrade: 0, creditsPerYear: 60, compensationEnabled: true })
+    dbMock.grade.findMany.mockResolvedValue([{
+      studentId: 'student-A', finalGrade: 8, teachingUnitId: 'unit-A', courseElement: { coefficient: 1 },
+      teachingUnit: { credits: 6 }, student: { id: 'student-A', firstName: 'Awa', lastName: 'Test', matricule: 'A-001' },
+    }])
+    const response = await POST(request('POST', '', { departmentId: 'department-A', session: 'NORMALE' }))
+    expect(response.status).toBe(201)
+    expect(dbMock.deliberation.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ decisions: { create: [expect.objectContaining({ decision: 'AJOURNE' })] } }),
     }))
   })
 
@@ -198,6 +213,10 @@ describe('department deliberation boundary', () => {
       where: { id: 'delib-A', tenantId: 'tenant-A', isLocked: true, status: 'TERMINEE' },
       data: { isLocked: false, status: 'EN_COURS', lockedBy: null },
     })
+    expect(dbMock.officialDocument.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ tenantId: 'tenant-A', type: 'PV_DELIBERATION', content: { contains: '"deliberationId":"delib-A"' } }),
+      data: { status: 'REVOKED' },
+    }))
     expect(dbMock.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({
       action: 'DELIBERATION_REOPENED', entityId: 'delib-A', userId: 'admin-A',
     }) })

@@ -22,7 +22,7 @@ function juryRuleSummary(settings: { passingGrade: number; eliminationGrade: num
   return {
     passingGrade: settings?.passingGrade ?? 10,
     eliminationGrade: settings?.eliminationGrade ?? 0,
-    compensationEnabled: settings?.compensationEnabled ?? true,
+    compensationEnabled: settings?.compensationEnabled ?? false,
     creditsPerYear: settings?.creditsPerYear ?? 60,
   }
 }
@@ -38,12 +38,10 @@ function suggestDecision(
   credits: number,
   creditsTotal: number,
   passingGrade: number,
-  eliminationGrade: number,
-  compensationEnabled: boolean
+  eliminationGrade: number
 ): Decision {
   if (moyenne <= eliminationGrade) return 'EXCLU'
   if (moyenne >= passingGrade) return credits >= creditsTotal ? 'ADMI' : 'ADMI_DETTE'
-  if (compensationEnabled && moyenne >= passingGrade - 2) return 'COMPENSE'
   if (moyenne >= passingGrade - 4) return 'AJOURNE'
   return 'REDOUBLANT'
 }
@@ -51,11 +49,10 @@ function suggestDecision(
 async function computeStudentDecisions(tenantId: string, academicYearId: string, session: string, studentIds: string[], levelId?: string | null) {
   const settings = await db.tenantSettings.findUnique({
     where: { tenantId },
-    select: { passingGrade: true, eliminationGrade: true, compensationEnabled: true, creditsPerYear: true },
+    select: { passingGrade: true, eliminationGrade: true, creditsPerYear: true },
   })
   const passingGrade = settings?.passingGrade ?? 10
   const eliminationGrade = settings?.eliminationGrade ?? 0
-  const compensationEnabled = settings?.compensationEnabled ?? true
   const creditsTotal = settings?.creditsPerYear ?? 60
 
   const gradeRows = await db.grade.findMany({
@@ -116,7 +113,7 @@ async function computeStudentDecisions(tenantId: string, academicYearId: string,
       moyenne,
       credits,
       creditsTotal,
-      decision: suggestDecision(moyenne, credits, creditsTotal, passingGrade, eliminationGrade, compensationEnabled),
+      decision: suggestDecision(moyenne, credits, creditsTotal, passingGrade, eliminationGrade),
     }
   }).sort((a, b) => a.nom.localeCompare(b.nom))
 }
@@ -342,9 +339,15 @@ async function handlePatch(user: SessionUser, tenantId: string, request: NextReq
           data: { isLocked: false, status: 'EN_COURS', lockedBy: null },
         })
         if (result.count !== 1) throw new DecisionEditError('Délibération introuvable ou déjà ouverte', 409)
+        const revoked = await tx.officialDocument.updateMany({
+          where: { tenantId, type: 'PV_DELIBERATION', validatedAt: { not: null }, status: { not: 'REVOKED' },
+            content: { contains: JSON.stringify({ deliberationId: id }).slice(1, -1) },
+          },
+          data: { status: 'REVOKED' },
+        })
         await tx.auditLog.create({ data: {
           tenantId, userId: user.id, action: 'DELIBERATION_REOPENED', entity: 'Deliberation', entityId: id,
-          details: JSON.stringify({ reason }),
+          details: JSON.stringify({ reason, revokedPvs: revoked.count }),
         } })
         return result
       })
@@ -436,6 +439,11 @@ async function handlePatch(user: SessionUser, tenantId: string, request: NextReq
       assignment.departmentId === deliberation.departmentId && assignment.programId === deliberation.programId &&
       assignment.levelId === deliberation.levelId)) {
       return NextResponse.json({ error: 'Délibération hors du périmètre du jury' }, { status: 403 })
+    }
+
+    if (nextDecision === 'COMPENSE') {
+      const policy = await db.tenantSettings.findUnique({ where: { tenantId }, select: { compensationEnabled: true } })
+      if (!policy?.compensationEnabled) return NextResponse.json({ error: 'La compensation doit être activée par l’établissement.' }, { status: 409 })
     }
 
     const updated = await db.$transaction(async (tx) => {
@@ -611,7 +619,10 @@ async function handlePut(user: SessionUser, tenantId: string, request: NextReque
         { status: 409 }
       )
     }
-    const decisions = await db.deliberationDecision.findMany({ where: { deliberationId: id }, select: { studentId: true, decision: true } })
+    const decisions = await db.deliberationDecision.findMany({ where: { deliberationId: id }, select: { studentId: true, decision: true, isModified: true } })
+    if (decisions.some((decision) => decision.decision === 'COMPENSE' && !decision.isModified)) {
+      return NextResponse.json({ error: 'Une compensation proposée avant la mise à jour doit être revue et motivée par le jury.' }, { status: 409 })
+    }
     const decisionIds = decisions.map((decision) => decision.studentId)
     if (decisionIds.length !== readiness.studentIds.length || new Set(decisionIds).size !== decisionIds.length ||
         decisionIds.some((studentId) => !readiness.studentIds.includes(studentId)) ||

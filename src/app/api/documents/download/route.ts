@@ -71,6 +71,10 @@ async function handleGet(user: SessionUser, tenantId: string, request: NextReque
     }
   }
 
+  if (document.status === 'REVOKED') {
+    return NextResponse.json({ error: 'Ce document a été révoqué. Consultez la version officielle en vigueur.' }, { status: 410 })
+  }
+
   if (!document.number || !document.verificationCode) {
     return NextResponse.json({ error: 'Référence historique incomplète : PDF non reproductible.' }, { status: 409 })
   }

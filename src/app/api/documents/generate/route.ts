@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import type { Prisma } from '@prisma/client'
 import { auth } from '@/lib/auth/config'
 import { renderPDF } from '@/lib/pdf/templates'
 import { db } from '@/lib/db'
@@ -198,6 +199,7 @@ export async function POST(request: NextRequest) {
     let DocumentComponent: React.ReactElement | null = null
     let documentData: Record<string, unknown> = {}
     let pvSections: PvSection[] | null = null
+    let pvRevision: { id: string; updatedAt: Date } | null = null
     let expectedStudentListPages: number | null = null
 
     switch (type) {
@@ -505,6 +507,7 @@ export async function POST(request: NextRequest) {
         if (!delib.isLocked || delib.status !== 'TERMINEE') {
           return NextResponse.json({ error: 'Le PV exige une délibération finalisée par le jury' }, { status: 409 })
         }
+        pvRevision = { id: delib.id, updatedAt: delib.updatedAt }
         if (delib.decisions.length === 0) {
           return NextResponse.json({ error: 'Aucune décision de jury à publier' }, { status: 409 })
         }
@@ -725,8 +728,7 @@ export async function POST(request: NextRequest) {
     const pdfHash = isSigned ? createHash('sha256').update(pdfBuffer).digest('hex') : null
 
     // Save to database for verification
-    await db.officialDocument.create({
-      data: {
+    const officialDocument: Prisma.OfficialDocumentUncheckedCreateInput = {
         tenantId,
         studentId: studentId || null,
         type,
@@ -741,8 +743,24 @@ export async function POST(request: NextRequest) {
         validatedBy: isSigned ? sessionUser.id : undefined,
         validatedAt: isSigned ? new Date() : undefined,
         onecsStatus: type === 'DIPLOME' && isSigned ? 'PENDING' : undefined,
-      },
-    })
+    }
+
+    if (pvRevision) {
+      const revision = pvRevision
+      const saved = await db.$transaction(async (tx) => {
+        // Serialize publication with reopening while keeping the same version stamp.
+        const locked = await tx.deliberation.updateMany({
+          where: { id: revision.id, tenantId, updatedAt: revision.updatedAt, isLocked: true, status: 'TERMINEE' },
+          data: { updatedAt: revision.updatedAt },
+        })
+        if (locked.count !== 1) return false
+        await tx.officialDocument.create({ data: officialDocument })
+        return true
+      })
+      if (!saved) return NextResponse.json({ error: 'La délibération a changé pendant la génération. Actualisez avant d’émettre le PV.' }, { status: 409 })
+    } else {
+      await db.officialDocument.create({ data: officialDocument })
+    }
 
     return new NextResponse(new Uint8Array(pdfBuffer), {
       headers: {

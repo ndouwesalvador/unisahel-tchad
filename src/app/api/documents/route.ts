@@ -34,7 +34,7 @@ async function handleGet(user: SessionUser, tenantId: string, request: NextReque
     const requestedStudentId = ownStudentId || user.role === 'RECTORAT' ? null : new URL(request.url).searchParams.get('studentId')
     const scopedStudentId = ownStudentId || requestedStudentId
     const where: Prisma.OfficialDocumentWhereInput = user.role === 'RECTORAT'
-      ? { tenantId, type: 'PV_DELIBERATION', validatedAt: { not: null } }
+      ? { tenantId, type: 'PV_DELIBERATION', validatedAt: { not: null }, status: { not: 'REVOKED' } }
       : scopedStudentId
       ? {
           tenantId,
@@ -44,7 +44,7 @@ async function handleGet(user: SessionUser, tenantId: string, request: NextReque
             validatedAt: { not: null },
           } : {}),
         }
-      : { tenantId }
+      : { tenantId, status: { not: 'REVOKED' } }
 
     const now = new Date()
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
@@ -53,7 +53,7 @@ async function handleGet(user: SessionUser, tenantId: string, request: NextReque
       const scope = await getOrganizationScope(user, tenantId)
       const departmentIds = new Set(scope?.departmentIds ?? [])
       const candidates = departmentIds.size > 0 ? await db.officialDocument.findMany({
-        where: { tenantId, type: 'PV_DELIBERATION' },
+        where: { tenantId, type: 'PV_DELIBERATION', status: { not: 'REVOKED' } },
         orderBy: { createdAt: 'desc' },
         take: 500,
         include: { student: { select: { firstName: true, lastName: true, matricule: true } } },

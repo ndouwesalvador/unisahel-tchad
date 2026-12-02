@@ -85,7 +85,7 @@ export async function POST(request: NextRequest) {
         },
       })
 
-      await tx.tenantSettings.create({ data: { tenantId: tenant.id } })
+      await tx.tenantSettings.create({ data: { tenantId: tenant.id, compensationEnabled: false } })
 
       const user = await tx.user.create({
         data: {

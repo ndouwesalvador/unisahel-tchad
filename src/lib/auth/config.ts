@@ -27,17 +27,11 @@ export const authConfig = {
         pin: { label: 'Code PIN', type: 'text', placeholder: '123456' },
       },
       authorize: async (credentials) => {
-        const parsed = z
-          .object({
-            email: z.string().email().optional(),
-            password: z.string().min(6).optional(),
-            login: z.string().optional(),
-            pin: z.string().length(6).optional(),
-          })
-          .safeParse(credentials)
-
+        const parsed = z.union([
+          z.object({ email: z.string().email(), password: z.string().min(6).max(100), login: z.never().optional(), pin: z.never().optional() }),
+          z.object({ login: z.string().trim().min(1).max(180), pin: z.string().regex(/^\d{6}$/), email: z.never().optional(), password: z.never().optional() }),
+        ]).safeParse(credentials)
         if (!parsed.success) return null
-
         const { email, password, login, pin } = parsed.data
 
         const userSelection = {
@@ -72,19 +66,10 @@ export const authConfig = {
 
         if (!user) return null
 
-        if (password && user.passwordHash) {
-          const valid = await bcrypt.compare(password, user.passwordHash)
-          if (!valid) return null
-        } else if (password && !user.passwordHash) {
-          return null
-        }
-
-        if (pin && user.pinHash) {
-          const valid = await bcrypt.compare(pin, user.pinHash)
-          if (!valid) return null
-        } else if (pin && !user.pinHash) {
-          return null
-        }
+        const isStudent = user.role === 'ETUDIANT' || user.role === 'ETUDIANT_SANTE'
+        const secret = isStudent && login ? pin : !isStudent && email ? password : undefined
+        const hash = isStudent ? user.pinHash : user.passwordHash
+        if (!secret || !hash || !await bcrypt.compare(secret, hash)) return null
 
         return {
           id: user.id,
@@ -178,4 +163,13 @@ export const authConfig = {
   },
 }
 
-export const auth = () => getServerSession(authConfig)
+export async function auth() {
+  const session = await getServerSession(authConfig)
+  if (!session?.user?.id) return null
+  const account = await db.user.findUnique({ where: { id: session.user.id },
+    select: { isActive: true, role: true, tenantId: true, mustChangePassword: true },
+  })
+  if (!account?.isActive || account.role !== session.user.role || account.tenantId !== session.user.tenantId) return null
+  session.user.mustChangePassword = account.mustChangePassword
+  return session
+}

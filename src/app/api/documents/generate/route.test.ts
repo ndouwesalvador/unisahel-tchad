@@ -7,9 +7,10 @@ const { authMock, dbMock, renderPDFMock, eligibilityMock, readinessMock } = vi.h
   readinessMock: vi.fn(),
   eligibilityMock: { level: vi.fn(), diploma: vi.fn() },
   dbMock: {
+    $transaction: vi.fn(),
     academicYear: { findFirst: vi.fn() },
     administrativeRegistration: { findFirst: vi.fn(), findMany: vi.fn() },
-    deliberation: { findFirst: vi.fn() },
+    deliberation: { findFirst: vi.fn(), updateMany: vi.fn() },
     deliberationDecision: { findMany: vi.fn() },
     department: { findFirst: vi.fn() },
     grade: { findMany: vi.fn() },
@@ -69,6 +70,8 @@ function request(body: unknown) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  dbMock.$transaction.mockImplementation((callback: (tx: typeof dbMock) => Promise<unknown>) => callback(dbMock))
+  dbMock.deliberation.updateMany.mockResolvedValue({ count: 1 })
   authMock.mockResolvedValue({ user: { id: 'admin-A', role: 'ADMIN_INSTITUTION', tenantId } })
   dbMock.tenant.findUnique.mockResolvedValue({ id: tenantId, name: 'Université A',
     logo: signature, stamp: signature, rectorName: 'Rectrice A', signature,
@@ -381,7 +384,7 @@ describe('POST /api/documents/generate', () => {
   it('signs a PV from stored jury decisions rather than client student data', async () => {
     dbMock.deliberation.findFirst.mockResolvedValue({
       id: 'delib-A', departmentId: 'department-A', juryMembers: [{ name: 'Président enregistré', role: 'President', signature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO6p8Z8AAAAASUVORK5CYII=' }], isLocked: true, status: 'TERMINEE', academicYearId: 'year-A',
-      name: 'Délibération annuelle', date: new Date('2026-10-01'), type: 'ANNUEL',
+      name: 'Délibération annuelle', date: new Date('2026-10-01'), updatedAt: new Date('2026-10-02'), type: 'ANNUEL',
       decisions: [{ studentId, average: 13.9, decision: 'ADMI_DETTE' }],
     })
     dbMock.student.findMany.mockResolvedValue([{ id: studentId, firstName: 'Awa', lastName: 'Test', matricule: 'A-001' }])
@@ -413,6 +416,9 @@ describe('POST /api/documents/generate', () => {
     const saved = dbMock.officialDocument.create.mock.calls[0][0].data
     const snapshot = JSON.parse(saved.content)
     expect(saved.validatedBy).toBe('admin-A')
+    expect(dbMock.deliberation.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'delib-A', tenantId, isLocked: true, status: 'TERMINEE', updatedAt: new Date('2026-10-02') },
+    }))
     expect(snapshot.members[0].name).toBe('Président enregistré')
     expect(snapshot.students[0]).toMatchObject({ name: 'Awa Test', decision: 'ADMIS AVEC DETTE' })
     expect(snapshot.sections[0]).toMatchObject({ program: 'Génie informatique', level: 'Licence 1' })

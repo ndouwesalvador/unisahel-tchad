@@ -1335,7 +1335,7 @@ export function DeliberationPage() {
                 <div className="flex flex-wrap gap-2">
                   <Badge variant="outline">Seuil de passage : {deliberationData.rules.passingGrade}/20</Badge>
                   <Badge variant="outline">Crédits annuels configurés : {deliberationData.rules.creditsPerYear}</Badge>
-                  <Badge variant="outline">Compensation : {deliberationData.rules.compensationEnabled ? 'activée' : 'désactivée'}</Badge>
+                  <Badge variant="outline">Compensation : {deliberationData.rules.compensationEnabled ? 'décision motivée du jury' : 'désactivée'}</Badge>
                 </div>
               )}
               <p className="text-gray-500">Les règles particulières d’un programme doivent être examinées par le jury ; cet écran ne déduit pas à lui seul une compensation réglementaire entre UE.</p>

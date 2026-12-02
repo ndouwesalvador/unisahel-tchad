@@ -193,7 +193,7 @@ async function handleGet(user: SessionUser, tenantId: string, request: NextReque
         for (const decision of decisions.sort((a, b) => b.deliberation.date.getTime() - a.deliberation.date.getTime())) {
           if (decision.average === null) continue
           const issuedPv = await db.officialDocument.findFirst({
-            where: { tenantId, academicYearId, type: 'PV_DELIBERATION', validatedAt: { not: null },
+            where: { tenantId, academicYearId, type: 'PV_DELIBERATION', validatedAt: { not: null }, status: { not: 'REVOKED' },
               content: { contains: `"deliberationId":"${decision.deliberation.id}"` } },
             select: { id: true },
           })

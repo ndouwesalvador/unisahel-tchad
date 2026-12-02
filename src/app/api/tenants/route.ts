@@ -145,7 +145,7 @@ async function handlePost(actor: SessionUser, request: NextRequest) {
         },
       })
 
-      await tx.tenantSettings.create({ data: { tenantId: tenant.id } })
+      await tx.tenantSettings.create({ data: { tenantId: tenant.id, compensationEnabled: false } })
 
       const adminUser = await tx.user.create({
         data: {
